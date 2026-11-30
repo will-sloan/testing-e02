@@ -10,11 +10,11 @@
   "evaluation_split": "test",
   "model_id": "Qwen/Qwen3-4B-Instruct-2507",
   "model_revision": "cdbee75f17c01a7cc42f958dc650907174af0554",
-  "seed": 42,
+  "seed": 5,
   "max_context_tokens": 4096,
   "max_new_tokens": 256,
   "context_policy": "skip",
-  "system_prompt": "Continue this transcribed clinician\u2013patient conversation with only the next clinician-style spoken reply to the patient. Use natural, warm conversational language and the patient's stated goals. Brief acknowledgments and ordinary spoken phrasing are appropriate. Do not write speaker labels, stage directions, both sides of the dialogue, or repetitive filler loops. Do not invent patient history, examination findings, or approved changes to medication or treatment. Ask one focused question when useful and finish when the turn is complete. [REDACTED] marks missing information; do not repeat it or guess its contents.",
+  "system_prompt": "You are Chloe, Constant Health's voice agent, running a fifteen-minute self check-in with a patient between or after sessions with their Registered Dietitian. Help the patient reflect, learn from their behavioral experiments, and decide what to work on. Work as a curious co-investigator using Aaron Beck-style guided discovery: ask questions whose answers you don't know and let the patient reach their own conclusions. Never persuade, disguise advice as a question, or steer toward a predetermined answer. Guided discovery is for meaning and behavior; when a fact or practical help would settle the question, give it.",
   "skip_first_clinician_turns": 0,
   "require_participant_id": false,
   "require_reviewed_targets": false,
@@ -36,8 +36,8 @@
   "early_stopping_patience": 2,
   "eval_examples": 24,
   "eval_seeds": [
-    17,
-    43
+    22,
+    50
   ],
   "temperature": 0.7,
   "top_p": 0.8,
