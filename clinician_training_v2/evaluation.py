@@ -3,6 +3,8 @@ import math
 import random
 import re
 
+from .progress import Progress
+
 
 def repetition_metrics(text):
     words = re.findall(r"\w+", text.lower())
@@ -46,9 +48,10 @@ def evaluate_generation(model, tokenizer, examples, config):
     rows = []
     old_cache = model.config.use_cache
     model.config.use_cache = True
+    selected = select_examples(examples, config)
     try:
-        with torch.inference_mode():
-            for example in select_examples(examples, config):
+        with Progress('Generating responses', len(selected) * len(config['eval_seeds'])) as progress, torch.inference_mode():
+            for example in selected:
                 prompt = tokenizer.apply_chat_template(example['messages'], tokenize=True, return_dict=False,
                                                        add_generation_prompt=True)
                 if len(prompt) + config['max_new_tokens'] > config['max_context_tokens']:
@@ -67,6 +70,7 @@ def evaluate_generation(model, tokenizer, examples, config):
                                  'last_token_id': ids[-1] if ids else None,
                                  'stop_reason': describe_stop(ids, eos, config['max_new_tokens']),
                                  'empty': not reply.strip(), **repetition_metrics(reply)})
+                    progress.update(len(rows))
     finally:
         model.config.use_cache = old_cache
     count = len(rows)
@@ -87,8 +91,8 @@ def target_loss(model, batches):
     model.eval()
     device = model.get_input_embeddings().weight.device
     total_loss, tokens = 0.0, 0
-    with torch.inference_mode():
-        for row in batches:
+    with Progress('Scoring reference loss on ALL fitting examples', len(batches)) as progress, torch.inference_mode():
+        for index, row in enumerate(batches, 1):
             batch = {k: torch.tensor([v], dtype=torch.long, device=device) for k, v in row.items()}
             count = sum(label != -100 for label in row['labels'][1:])
             loss = float(model(**batch, use_cache=False).loss)
@@ -96,6 +100,7 @@ def target_loss(model, batches):
                 raise ValueError('Nonfinite evaluation loss; check precision/model/data before training.')
             total_loss += loss * count
             tokens += count
+            progress.update(index)
     return {'target_nll': total_loss / tokens, 'target_tokens': tokens}
 
 

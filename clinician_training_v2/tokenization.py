@@ -1,5 +1,7 @@
 """Explicit target-only labels; no packing and no implicit tokenizer truncation."""
 
+from .progress import Progress
+
 
 class NoFittingExamples(ValueError):
     def __init__(self, audit):
@@ -54,12 +56,14 @@ def encode_example(tokenizer, example, config):
 
 def encode_split(tokenizer, records, config):
     batches, kept, audit = [], [], []
-    for row in records:
-        batch, example, entry = encode_example(tokenizer, row, config)
-        audit.append(entry)
-        if batch is not None:
-            batches.append(batch)
-            kept.append(example)
+    with Progress('Tokenizing and fitting context', len(records)) as progress:
+        for index, row in enumerate(records, 1):
+            batch, example, entry = encode_example(tokenizer, row, config)
+            audit.append(entry)
+            if batch is not None:
+                batches.append(batch)
+                kept.append(example)
+            progress.update(index, f'{len(kept):,} kept; {index - len(kept):,} excluded')
     if not kept:
         raise NoFittingExamples(audit)
     return batches, kept, audit

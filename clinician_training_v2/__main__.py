@@ -3,6 +3,8 @@ import copy
 from pathlib import Path
 import json
 
+from .progress import Progress
+
 from .settings import (load_config, digest, read_jsonl, write_json, write_jsonl,
                        PROJECT_ROOT, PATH_KEYS, LEGACY_DATA_SETTINGS, training_config)
 
@@ -143,6 +145,7 @@ def preflight(tokenizer, model, config, output):
 
 def comparison(model, tokenizer, examples, batches, config, output, label):
     from .evaluation import evaluate_generation, target_loss
+    print(f'{label}: generating paired-seed responses...', flush=True)
     rows, summary = evaluate_generation(model, tokenizer, examples, config)
     summary.update(target_loss(model, batches))
     write_jsonl(output / f'{label}.jsonl', rows)
@@ -169,7 +172,8 @@ def run_model_command(args, config):
     from .tokenization import encode_split, NoFittingExamples
     from .evaluation import baseline_passes
     from .sampling import select_training_examples
-    splits, manifest = load_data(args.data, config)
+    with Progress('Loading and verifying prepared dataset'):
+        splits, manifest = load_data(args.data, config)
     if args.command == 'train' and config['require_reviewed_targets']:
         if any(not r['metadata'].get('reviewed', False) for s in ('train', 'validation') for r in splits[s]):
             raise ValueError('require_reviewed_targets=true: approve training and validation targets '
@@ -188,8 +192,10 @@ def run_model_command(args, config):
         if previous['split_hashes'] != manifest['split_hashes']:
             raise ValueError('Use the original prepared dataset when evaluating this adapter.')
     output = fresh_directory(args.output)
-    save_run_metadata(output, config, manifest)
-    tokenizer = load_tokenizer(config)
+    with Progress('Recording environment and run settings'):
+        save_run_metadata(output, config, manifest)
+    with Progress('Loading tokenizer (may download uncached files)'):
+        tokenizer = load_tokenizer(config)
     split = args.split if args.command == 'evaluate' else 'validation'
     try:
         batches, examples, audit = encode_split(tokenizer, splits[split], config)
@@ -203,7 +209,9 @@ def run_model_command(args, config):
         'references_longer_than_generation_limit': sum(a.get('target_tokens', 0) > config['max_new_tokens'] for a in audit if 'reason' not in a),
         'note': 'Long reference replies can legitimately require more output tokens; inspect length-limit cases.',
     })
-    model = load_model(config)
+    with Progress('Loading base model onto GPU (may download uncached weights)'):
+        model = load_model(config)
+    print('Running basic generation probes...', flush=True)
     probes = preflight(tokenizer, model, config, output)
     before, base_summary = comparison(model, tokenizer, examples, batches, config, output, 'base')
     if args.command == 'baseline':
@@ -211,7 +219,8 @@ def run_model_command(args, config):
         return
     if args.command == 'evaluate':
         from peft import PeftModel
-        model = PeftModel.from_pretrained(model, args.adapter, is_trainable=False)
+        with Progress('Loading trained adapter'):
+            model = PeftModel.from_pretrained(model, args.adapter, is_trainable=False)
         after, summary = comparison(model, tokenizer, examples, batches, config, output, 'adapter')
         save_comparison(output, before, after, (base_summary, summary), config)
         return

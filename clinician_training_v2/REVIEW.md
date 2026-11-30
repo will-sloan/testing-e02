@@ -4,6 +4,22 @@ The original implementation is a useful small demonstration of QLoRA. It correct
 
 The implementation and available synthetic samples were inspected. The real conversations, trained adapter, GPU runtime, and failing generation logs were not available. The findings below identify concrete weaknesses; they do not establish a single proven cause of the reported degeneration.
 
+## Retrospective experiment notes — November 24, 2026
+
+The following account was reconstructed from the experimenter's recollections and the Git history. Notes were not kept during the runs, so exact run dates, dataset sizes, settings, and before/after outputs cannot be reliably assigned to each observation. Commit references establish code changes, not proof that a particular run used those changes or that they improved results. These recollections supplement the implementation review; the original review did not have access to the real-data run artifacts.
+
+| Change or issue | Recalled experience | What the repository establishes / what remains uncertain |
+| --- | --- | --- |
+| Excluding redacted training targets | Training samples containing redacted material were excluded. | `0292b7f` added exclusion of clinician targets containing `[REDACTED]`, while retaining their text in later context. V2 removed redaction-based exclusion in `1cc0cfa`. There is no recorded comparison establishing whether exclusion helped. |
+| Adjusting the learning rate | The learning rate was judged too high initially and then too low after adjustment. | `3bfb0e6` changed the original pipeline's rate from `0.0001` to `0.00002`. The exact rates and symptoms associated with the remembered high/low assessments are not recorded, so those assessments cannot confidently be assigned to these two values. A suitable rate has not been established by this account. |
+| Repetitive output | Generated responses contain repetition, and this remains a problem. | This is an unresolved observed behavior. The available account does not establish which runs or prompts reproduce it, whether it occurs in both base and adapted responses, or its cause. |
+| Increasing training data | More training data was used, but responses are too detailed. | The history includes sample-sizing controls, most recently `8567855`, but does not establish the actual sample counts used in the runs. Excessive detail remains a reported issue; the account does not establish that increasing data caused it. |
+| Excluding opening messages | Starting messages were excluded from training targets to reduce greetings and other formalities. The experimenter is unsure whether this was the right approach. | The original pipeline is configured to skip the first two clinician messages as targets. V2 supports `skip_first_clinician_turns`, currently set to `0`; skipped turns remain in later conversation history. Whether excluding opening targets improves the intended style, or removes useful examples, has not been established. |
+
+The recalled experiments have not yet established a configuration that resolves repetition and excessive detail. The effect of redaction filtering and opening-turn exclusion remains uncertain. Learning-rate adjustments were attempted, but the available evidence does not identify a successful range. These are qualitative observations, not measured comparisons or proof that an individual intervention failed.
+
+For subsequent runs, record the commit, effective configuration, dataset identifier and sample counts, a few representative outputs, and a short conclusion. Use the same validation prompts when comparing changes so the next report can distinguish an observed improvement from a change in inputs.
+
 ## What can explain poor before and after responses
 
 1. **The baseline uses the same transcript-derived inputs.** A poor before-training response cannot be attributed to the newly trained adapter. Speaker mapping, partial turns, ambiguous history, the system prompt, quantized runtime, and generation must be evaluated independently of optimizer changes.

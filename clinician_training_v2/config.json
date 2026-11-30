@@ -1,9 +1,9 @@
 {
   "input_path": "real_conversations",
-  "prepared_path": "clinician_training_v2/prepared/dataset3",
-  "baseline_output": "clinician_training_v2/runs/dataset3-baseline",
-  "training_output": "clinician_training_v2/runs/dataset3-training",
-  "evaluation_output": "clinician_training_v2/runs/dataset3-test",
+  "prepared_path": "clinician_training_v2/prepared/dataset1",
+  "baseline_output": "clinician_training_v2/runs/dataset1-baseline",
+  "training_output": "clinician_training_v2/runs/dataset1-training",
+  "evaluation_output": "clinician_training_v2/runs/dataset1-test",
   "adapter_path": null,
   "reviews_path": null,
   "resume_checkpoint": null,
