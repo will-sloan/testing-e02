@@ -144,6 +144,14 @@ All output directories must be new. Existing outputs are not silently overwritte
 python -m clinician_training_v2 baseline
 ```
 
+To rerun a baseline in the same output folder, explicitly replace its previous outputs:
+
+```powershell
+python -m clinician_training_v2 baseline --overwrite
+```
+
+This removes the previous baseline results before starting the new run, including results from an interrupted attempt. It accepts an empty directory or a recognized baseline directory with its matching run manifest, and refuses folders containing unexpected files or subdirectories. Without this flag, existing outputs remain protected. Preparation, training, and evaluation still require new output directories.
+
 Read the generated responses as well as the summary. `base_probes.jsonl` contains simple arithmetic and conversational probes; `base.jsonl` contains a seeded sample of validation responses. Neither the probes nor the automatic gate score answer correctness. A response that ends naturally can still be wrong, irrelevant, or inappropriate. If baseline responses fail on simple prompts too, inspect the model/tokenizer installation and runtime before training. If simple prompts work but transcript examples fail, inspect speaker mapping, context, and target suitability.
 
 The run folder also contains `base_summary.json`, `base_probes_summary.json`, `validation_token_audit.jsonl`, `coverage.json`, `config.json`, and `run_manifest.json`. These record end-token IDs, token counts, stop/repetition rates, target negative log likelihood, excluded examples, effective settings, data hashes, and environment versions. Teacher-forced target loss uses the full fitting validation split; generated replies use the configured `eval_examples` sample and `eval_seeds`.

@@ -23,6 +23,32 @@ def fresh_directory(path):
     return path
 
 
+def baseline_directory(path, overwrite=False):
+    path = Path(path)
+    if not overwrite or not path.exists():
+        return fresh_directory(path)
+    allowed = {'config.json', 'run_manifest.json', 'validation_token_audit.jsonl',
+               'coverage.json', 'base_probes.jsonl', 'base_probes_summary.json',
+               'base.jsonl', 'base_summary.json'}
+    entries = list(path.iterdir())
+    if path.is_symlink() or any(p.is_symlink() or not p.is_file() or p.name not in allowed
+                                for p in entries):
+        raise ValueError('Baseline overwrite refused: output contains unexpected files or directories. '
+                         'Choose a separate baseline output directory.')
+    if entries:
+        manifest_path = path / 'run_manifest.json'
+        if not manifest_path.is_file():
+            raise ValueError('Baseline overwrite requires an existing run_manifest.json.')
+        previous = json.loads(manifest_path.read_text(encoding='utf-8'))
+        previous_output = previous.get('config', {}).get('baseline_output')
+        if not previous_output or Path(previous_output).resolve() != path.resolve():
+            raise ValueError('Baseline overwrite refused: manifest does not identify this baseline directory.')
+    print(f'Replacing previous baseline outputs in {path}', flush=True)
+    for entry in entries:
+        entry.unlink()
+    return path
+
+
 def review_hash(row):
     return row.get('metadata', {}).get('source_hash') or digest(
         {key: row[key] for key in ('id', 'messages', 'target')})
@@ -191,7 +217,8 @@ def run_model_command(args, config):
             raise ValueError('Adapter evaluation must use the same model, prompt, and context settings.')
         if previous['split_hashes'] != manifest['split_hashes']:
             raise ValueError('Use the original prepared dataset when evaluating this adapter.')
-    output = fresh_directory(args.output)
+    output = (baseline_directory(args.output, getattr(args, 'overwrite', False))
+              if args.command == 'baseline' else fresh_directory(args.output))
     with Progress('Recording environment and run settings'):
         save_run_metadata(output, config, manifest)
     with Progress('Loading tokenizer (may download uncached files)'):
@@ -308,6 +335,9 @@ def main():
             command.add_argument('--data', help='Override prepared_path from config.json')
         if name != 'doctor':
             command.add_argument('--output', help='Override configured output; directory must be new')
+        if name == 'baseline':
+            command.add_argument('--overwrite', action='store_true',
+                                 help='Replace previous baseline files in the output directory')
         if name == 'train':
             command.add_argument('--resume', help='Existing checkpoint directory, same data/config required')
         if name == 'evaluate':

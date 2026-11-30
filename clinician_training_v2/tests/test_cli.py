@@ -58,6 +58,39 @@ class CLITests(unittest.TestCase):
         self.assertEqual(manifest['config'], self.config)
         self.assertEqual(len(read_jsonl(output / 'review_queue.jsonl')), 12)
 
+    def test_baseline_overwrite_requires_flag_and_clears_partial_results(self):
+        output = self.root / 'baseline'
+        output.mkdir()
+        (output / 'run_manifest.json').write_text(json.dumps({
+            'config': {'baseline_output': str(output)}}), encoding='utf-8')
+        (output / 'base.jsonl').write_text('old results', encoding='utf-8')
+        with self.assertRaises(FileExistsError):
+            cli.baseline_directory(output)
+        self.assertTrue((output / 'base.jsonl').exists())
+        cli.baseline_directory(output, overwrite=True)
+        self.assertEqual(list(output.iterdir()), [])
+
+    def test_baseline_overwrite_preserves_unrecognized_contents(self):
+        output = self.root / 'baseline'
+        output.mkdir()
+        manifest = output / 'run_manifest.json'
+        manifest.write_text(json.dumps({'config': {'baseline_output': str(output)}}), encoding='utf-8')
+        adapter = output / 'adapter'
+        adapter.mkdir()
+        with self.assertRaisesRegex(ValueError, 'unexpected'):
+            cli.baseline_directory(output, overwrite=True)
+        self.assertTrue(manifest.exists())
+        self.assertTrue(adapter.exists())
+
+    def test_baseline_overwrite_rejects_wrong_manifest(self):
+        output = self.root / 'baseline'
+        output.mkdir()
+        manifest = output / 'run_manifest.json'
+        manifest.write_text(json.dumps({'config': {'baseline_output': str(self.root / 'other')}}), encoding='utf-8')
+        with self.assertRaisesRegex(ValueError, 'does not identify'):
+            cli.baseline_directory(output, overwrite=True)
+        self.assertTrue(manifest.exists())
+
     def test_single_jsonl_folder_prepares_without_participant_ids(self):
         records = []
         for path in sorted(self.source.glob('*.json')):
