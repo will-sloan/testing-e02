@@ -228,6 +228,41 @@ class CLITests(unittest.TestCase):
         self.assertIn('Error: CUDA computer required', stderr.getvalue())
         self.assertNotIn('Traceback', stderr.getvalue())
 
+    def test_assistant_only_training_groups_replies_and_keeps_validation(self):
+        from clinician_training_v2.tests.test_tokenization import ChatTokenizer
+        from clinician_training_v2.tokenization import encode_split
+        config = {**self.config, 'assistant_only_loss': True, 'baseline_gate': False}
+        prepared = self.prepare('prepared')
+        splits, _ = cli.load_data(prepared, config)
+        tokenizer = ChatTokenizer()
+        validation_batches, _, _ = encode_split(tokenizer, splits['validation'], config)
+        output = self.root / 'assistant-training'
+        args = argparse.Namespace(command='train', data=str(prepared), output=str(output), resume=None)
+
+        class TrainerReached(Exception):
+            pass
+
+        with patch('clinician_training_v2.runtime.check_training_dependencies') as dependencies, \
+             patch('clinician_training_v2.runtime.environment', return_value={}), \
+             patch('clinician_training_v2.runtime.load_tokenizer', return_value=tokenizer), \
+             patch('clinician_training_v2.runtime.load_model', return_value=object()), \
+             patch('clinician_training_v2.runtime.add_adapter', return_value=object()), \
+             patch.object(cli, 'preflight', return_value={}), \
+             patch.object(cli, 'comparison', return_value=([], {})), \
+             patch('clinician_training_v2.runtime.make_trainer', side_effect=TrainerReached) as trainer, \
+             redirect_stdout(io.StringIO()):
+            with self.assertRaises(TrainerReached):
+                cli.run_model_command(args, config)
+        dependencies.assert_called_once_with(config)
+        chunks = trainer.call_args.args[3]
+        self.assertLess(len(chunks), len(splits['train']))
+        self.assertTrue(any(row['labels'].count(tokenizer.eos_token_id) > 1 for row in chunks))
+        self.assertEqual(trainer.call_args.args[4], validation_batches)
+        report = json.loads((output / 'training_samples.json').read_text(encoding='utf-8'))
+        self.assertEqual(report['selected_examples'], len(splits['train']))
+        self.assertEqual(report['training_chunks'], len(chunks))
+        self.assertEqual(report['prepared_examples'], len(splits['train']))
+
 
 if __name__ == '__main__':
     unittest.main()

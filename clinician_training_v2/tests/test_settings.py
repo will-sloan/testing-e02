@@ -43,6 +43,13 @@ class SettingsTests(unittest.TestCase):
             self.load_override({'context_policy': 'truncate'})
         self.assertEqual(self.load_override({'context_policy': 'recent'})['context_policy'], 'recent')
 
+    def test_assistant_only_loss_requires_boolean(self):
+        self.assertTrue(load_config()['assistant_only_loss'])
+        self.assertFalse(self.load_override({'assistant_only_loss': False})['assistant_only_loss'])
+        for value in ('true', 1, None):
+            with self.subTest(value=value), self.assertRaisesRegex(ValueError, 'assistant_only_loss'):
+                self.load_override({'assistant_only_loss': value})
+
     def test_invalid_split_and_sampling_settings_fail(self):
         invalid = [
             {'validation_fraction': 0}, {'test_fraction': 1},

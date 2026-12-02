@@ -58,6 +58,7 @@ class WorkflowConfigTests(unittest.TestCase):
     def test_config_paths_are_repo_relative_cli_paths_are_cwd_relative(self):
         with tempfile.TemporaryDirectory() as folder, working_directory(folder):
             config = load_config()
+            configured_training_output = config['training_output']
             config.update(input_path='inputs/transcripts.jsonl', prepared_path='prepared/configured',
                           reviews_path='reviews/decisions.jsonl')
             args = arguments('prepare')
@@ -72,7 +73,7 @@ class WorkflowConfigTests(unittest.TestCase):
             self.assertEqual(config['prepared_path'], args.output)
             self.assertEqual(config['reviews_path'], args.reviews)
             # An unused configured path is still rooted at the repository, not cwd.
-            self.assertEqual(config['training_output'], str((PROJECT_ROOT / 'clinician_training_v2/runs/dataset1-training').resolve()))
+            self.assertEqual(config['training_output'], str((PROJECT_ROOT / configured_training_output).resolve()))
             config = load_config()
             config['input_path'] = 'inputs/transcripts.jsonl'
             resolved = resolve_command_args(arguments('prepare'), config)
@@ -173,6 +174,14 @@ class WorkflowConfigTests(unittest.TestCase):
                             load_config(path)
                 path.write_text(json.dumps({key: 3}), encoding='utf-8')
                 self.assertEqual(load_config(path)[key], 3)
+
+    def test_legacy_checkpoints_cannot_resume_as_assistant_only(self):
+        config = load_config()
+        config['assistant_only_loss'] = True
+        legacy = {key: value for key, value in config.items() if key != 'assistant_only_loss'}
+        self.assertFalse(training_config(legacy)['assistant_only_loss'])
+        self.assertNotEqual(training_config(legacy), training_config(config))
+        self.assertEqual(training_config(legacy), training_config({**config, 'assistant_only_loss': False}))
 
 
 if __name__ == '__main__':

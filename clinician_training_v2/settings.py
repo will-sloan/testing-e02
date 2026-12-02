@@ -40,7 +40,7 @@ def validate_config(config):
     for key in ('model_id', 'model_revision', 'system_prompt'):
         if not isinstance(config[key], str) or not config[key].strip():
             raise ValueError(f'{key} must be a nonempty string.')
-    for key in ('require_participant_id', 'require_reviewed_targets', 'baseline_gate'):
+    for key in ('require_participant_id', 'require_reviewed_targets', 'baseline_gate', 'assistant_only_loss'):
         if type(config[key]) is not bool:
             raise ValueError(f'{key} must be true or false.')
     if type(config['seed']) is not int or not 0 <= config['seed'] < 2**32:
@@ -95,7 +95,8 @@ def validate_config(config):
 def training_config(config):
     """Paths are operational choices; they must not invalidate a training resume."""
     # Older runs used every eligible training sample; never infer this from today's config.
-    merged = {'max_train_samples': None, **LEGACY_TRAINER_SETTINGS, **LEGACY_DATA_SETTINGS, **config}
+    merged = {'max_train_samples': None, 'assistant_only_loss': False,
+              **LEGACY_TRAINER_SETTINGS, **LEGACY_DATA_SETTINGS, **config}
     return {key: value for key, value in merged.items() if key not in WORKFLOW_KEYS}
 
 

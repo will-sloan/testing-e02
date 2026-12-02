@@ -15,7 +15,7 @@ The pipeline:
 3. Keeps known participant groups and detected exact duplicates together when splitting training, validation, and test data; without participant IDs, each conversation is a separate group.
 4. Flags suspect targets for review rather than automatically rewriting clinical statements.
 5. Provides an optional target-review workflow, with a stricter reviewed-target requirement available in configuration.
-6. Teaches only the final response and its end marker; it masks the preceding conversation from the loss.
+6. With `assistant_only_loss: true`, groups eligible replies into bounded multi-turn training chunks and learns their clinician replies and end markers. Patient/system text and ineligible clinician turns are masked. Validation and test examples still score one final reply at a time.
 7. Uses validation for checkpoint selection. The separate test split is reserved for the final comparison.
 
 Read [REVIEW.md](REVIEW.md) for the implementation findings and training-method rationale.
@@ -158,13 +158,31 @@ The run folder also contains `base_summary.json`, `base_probes_summary.json`, `v
 
 ## Train, then test
 
+The current default uses TRL's `SFTTrainer` with `assistant_only_loss: true`. Install the updated dependencies in your active environment before starting:
+
+```powershell
+python -m pip install -r clinician_training_v2/requirements.txt
+```
+
+The configured prepared dataset remains `prepared/dataset1`; training and final evaluation now write to `runs/dataset1-assistant-only-training` and `runs/dataset1-assistant-only-test`. The mode change alone does not require preparing again. Start a new run: old completion-only checkpoints cannot resume into the new objective. Keep the existing prompt, split, and model settings if you want the existing prepared dataset to remain compatible.
+
 ```powershell
 python -m clinician_training_v2 train
 ```
 
-Set `max_train_samples` in `config.json` to a positive integer to limit training, or JSON `null` to use every eligible training example. For example, `"max_train_samples": 1000` uses up to 1,000 examples from the training split. Validation has already been reserved as 10% of independent groups; it is not taken out of those 1,000 examples. Zero, negative values, and the string `"none"` are invalid.
+Set `max_train_samples` in `config.json` to a positive integer to limit training, or JSON `null` to use every eligible training target reply. For example, `"max_train_samples": 1000` supervises up to 1,000 replies from the training split, grouped into fewer multi-turn chunks when they fit together. It does not mean 1,000 conversations or chunks. Validation has already been reserved as 10% of independent groups; it is not taken out of those 1,000 replies. Zero, negative values, and the string `"none"` are invalid.
 
 The cap is applied after review, filtering, and token fitting. It retains the per-conversation cap and other eligibility rules, and uses the configured `seed` to select examples reproducibly without changing validation or test data. If fewer examples fit than requested, all fitting examples are used. The training folder's `training_samples.json` records the selected example IDs and counts. Changing only `max_train_samples` can reuse the prepared dataset; choose a new `training_output` for the experiment. Resuming a checkpoint still requires the same training settings.
+
+### Multi-turn assistant-only training
+
+Training reconstructs each conversation from its prepared histories, applies reviewed target edits, and splits it into non-overlapping chunks of whole patient/clinician exchanges within `max_context_tokens`. Each chunk repeats the system prompt. It never mixes different conversations. Earlier chunks are not supplied as context to later chunks; this local-context tradeoff lets later replies train without raising GPU memory requirements. A single exchange that cannot fit with the system prompt is excluded, not truncated. Inspect `train_token_audit.jsonl` and `training_samples.json` for coverage, selected target IDs, chunks, input tokens and supervised tokens.
+
+Only replies retained by preparation/review and the training sample limit receive loss. Other clinician turns can remain context but are masked, along with all patient/system tokens, role headers, template whitespace and padding. Supervision includes each selected reply's end-of-message token. Causal attention prevents earlier replies from seeing future turns. Chunk tokenization is checked against the full chat template; unsupported templates fail rather than guessing role boundaries. Explicit labels preserve selective target eligibility while using `SFTConfig(assistant_only_loss=True)` with pretokenized data; TRL does not retokenize, truncate or pack these chunks.
+
+For this training mode, `context_policy` and the `max_new_tokens` reserve continue to govern the existing per-reply validation/test path. Training chunks instead use the full context budget for complete exchanges, so training coverage and context can differ from the original completion-only experiment. One batch item is now a chunk, potentially containing several supervised replies. Optimizer steps and validation cadence are calculated from the number of chunks; the same epoch/batch settings do not imply the same number of updates as run 1.
+
+Set `assistant_only_loss` to `false` to use the original completion-only training path. The new mode reduces duplicated training history; it does not cache prepared data, shorten full-validation loss scoring, or fix incorrectly assigned transcript speakers. Baseline/adapted generation and validation checkpoint selection retain the original per-reply examples so their metrics remain comparable when the other settings match.
 
 Training performs baseline validation checks before updating the adapter. By default, at least 75% of sampled responses must stop on EOS, at most 10% may contain detected repetition loops, and none may be empty. The same mechanical checks apply to the probes. If this gate fails, inspect the saved baseline files; setting `baseline_gate` to `false` is an explicit diagnostic override, not evidence that the problem is solved. Long legitimate responses can fail a short generation ceiling, so inspect `coverage.json` and target lengths before interpreting a low stop rate.
 

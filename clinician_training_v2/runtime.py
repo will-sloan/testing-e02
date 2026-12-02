@@ -1,11 +1,12 @@
 """GPU-dependent operations; preparation/tests do not import ML packages."""
 import importlib.metadata
+import copy
 import math
 import platform
 
 
 def environment():
-    names = ('torch', 'transformers', 'peft', 'accelerate', 'bitsandbytes')
+    names = ('torch', 'transformers', 'peft', 'accelerate', 'bitsandbytes', 'trl', 'datasets')
     versions = {}
     for name in names:
         try:
@@ -21,6 +22,21 @@ def environment():
                         vram_gib=round(torch.cuda.get_device_properties(0).total_memory / 2**30, 2),
                         bf16=torch.cuda.is_bf16_supported())
     return info
+
+
+def check_training_dependencies(config):
+    """Fail before expensive data work if the assistant-only backend is unavailable."""
+    if not config.get('assistant_only_loss', False):
+        return
+    instruction = 'Install the training dependencies: python -m pip install -r clinician_training_v2/requirements.txt'
+    try:
+        installed = importlib.metadata.version('trl')
+        if installed != '1.19.0':
+            raise RuntimeError(f'Assistant-only training requires trl==1.19.0; found {installed}. {instruction}')
+        from trl import SFTConfig, SFTTrainer  # noqa: F401
+        from datasets import Dataset  # noqa: F401
+    except (ImportError, importlib.metadata.PackageNotFoundError) as error:
+        raise ImportError(f'Assistant-only training requires TRL and datasets. {instruction}') from error
 
 
 def load_tokenizer(config):
@@ -77,7 +93,7 @@ def make_trainer(model, tokenizer, config, train_rows, validation_rows, output_p
     total_steps = steps_per_epoch * config['epochs']
     eval_steps = max(1, steps_per_epoch // config['validation_checks_per_epoch'])
     bf16 = torch.cuda.is_bf16_supported()
-    args = TrainingArguments(
+    argument_values = dict(
         output_dir=str(output_path),
         per_device_train_batch_size=config['train_batch_size'],
         per_device_eval_batch_size=config['eval_batch_size'],
@@ -94,7 +110,42 @@ def make_trainer(model, tokenizer, config, train_rows, validation_rows, output_p
         seed=config['seed'], data_seed=config['seed'], dataloader_num_workers=0,
         remove_unused_columns=False, label_names=['labels'],
     )
-    return Trainer(model=model, args=args, train_dataset=train_rows,
+    trainer_class = Trainer
+    if config.get('assistant_only_loss', False):
+        check_training_dependencies(config)
+        from datasets import Dataset
+        import pyarrow as pa
+        from trl import SFTConfig, SFTTrainer
+        from .settings import digest
+        # Pretokenized chunks carry explicit labels so skipped/rejected/reviewed-out
+        # clinician turns remain context only. TRL must not retokenize or truncate them.
+        for row in train_rows:
+            ids, labels, masks = row['input_ids'], row['labels'], row['assistant_masks']
+            if not row.get('messages') or not any(m['role'] == 'assistant' for m in row['messages']):
+                raise ValueError('Assistant-only training chunks must retain their conversational messages.')
+            if not (len(ids) == len(labels) == len(masks) <= config['max_context_tokens']):
+                raise ValueError('Assistant-only training chunk has invalid token/mask lengths.')
+            if not any(masks) or any(mask not in (0, 1) or label != (token if mask else -100)
+                                     for token, label, mask in zip(ids, labels, masks)):
+                raise ValueError('Assistant-only training labels disagree with their supervision mask.')
+        args = SFTConfig(**argument_values, assistant_only_loss=True,
+                         completion_only_loss=False, packing=False, eval_packing=False,
+                         padding_free=False, max_length=None,
+                         dataset_kwargs={'skip_prepare_dataset': True})
+        # Explicit content fingerprints avoid pickling Arrow internals merely to
+        # identify these already-prepared in-memory datasets.
+        train_rows = Dataset(pa.Table.from_pylist(train_rows), fingerprint=digest(train_rows))
+        validation_rows = Dataset(pa.Table.from_pylist(validation_rows), fingerprint=digest(validation_rows))
+        trainer_class = SFTTrainer
+    else:
+        args = TrainingArguments(**argument_values)
+    original_template = copy.deepcopy(getattr(tokenizer, 'chat_template', None))
+    original_eos = copy.deepcopy(model.generation_config.eos_token_id) if config.get('assistant_only_loss', False) else None
+    trainer = trainer_class(model=model, args=args, train_dataset=train_rows,
         eval_dataset=validation_rows, data_collator=CompletionCollator(tokenizer.pad_token_id),
         processing_class=tokenizer,
         callbacks=[EarlyStoppingCallback(early_stopping_patience=config['early_stopping_patience'])])
+    if config.get('assistant_only_loss', False):
+        if tokenizer.chat_template != original_template or model.generation_config.eos_token_id != original_eos:
+            raise ValueError('SFTTrainer changed the inference template or stopping tokens; refusing an unmatched comparison.')
+    return trainer

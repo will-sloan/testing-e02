@@ -133,7 +133,7 @@ class TrainingSampleLimitTests(unittest.TestCase):
             self.assertEqual(loaded, splits)
 
     def test_command_limits_training_after_token_filtering_and_keeps_validation(self):
-        config = {**self.config, 'max_train_samples': 2, 'max_context_tokens': 128,
+        config = {**self.config, 'assistant_only_loss': False, 'max_train_samples': 2, 'max_context_tokens': 128,
                   'max_new_tokens': 16, 'baseline_gate': False}
         training = copy.deepcopy(self.examples[:5])
         training[0]['target'] = 'x' * 500

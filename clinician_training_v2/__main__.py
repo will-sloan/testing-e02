@@ -198,6 +198,10 @@ def run_model_command(args, config):
     from .tokenization import encode_split, NoFittingExamples
     from .evaluation import baseline_passes
     from .sampling import select_training_examples
+    if args.command == 'train' and config.get('assistant_only_loss', False):
+        from .runtime import check_training_dependencies
+        with Progress('Checking assistant-only training dependencies'):
+            check_training_dependencies(config)
     with Progress('Loading and verifying prepared dataset'):
         splits, manifest = load_data(args.data, config)
     if args.command == 'train' and config['require_reviewed_targets']:
@@ -255,22 +259,36 @@ def run_model_command(args, config):
         raise ValueError('Baseline failed stopping/repetition/empty-output checks. No training was performed. '
                          'Inspect base outputs, stop IDs, target lengths and software versions in the run folder. '
                          'baseline_gate=false is an explicit diagnostic override, not a quality fix.')
-    try:
-        train_batches, train_examples, train_audit = encode_split(tokenizer, splits['train'], config)
-    except NoFittingExamples as error:
-        write_jsonl(output / 'train_token_audit.jsonl', error.audit)
-        raise
+    if config.get('assistant_only_loss', False):
+        from .multiturn import build_multiturn_training
+        try:
+            train_batches, sample_report, train_audit = build_multiturn_training(tokenizer, splits['train'], config)
+        except NoFittingExamples as error:
+            write_jsonl(output / 'train_token_audit.jsonl', error.audit)
+            raise
+    else:
+        try:
+            train_batches, train_examples, train_audit = encode_split(tokenizer, splits['train'], config)
+        except NoFittingExamples as error:
+            write_jsonl(output / 'train_token_audit.jsonl', error.audit)
+            raise
+        train_batches, train_examples, sample_report = select_training_examples(train_batches, train_examples, config)
+        sample_report['mode'] = 'completion_only'
     write_jsonl(output / 'train_token_audit.jsonl', train_audit)
-    train_batches, train_examples, sample_report = select_training_examples(train_batches, train_examples, config)
     sample_report['prepared_examples'] = len(splits['train'])
     write_json(output / 'training_samples.json', sample_report)
     print(f'Training: {sample_report["selected_examples"]}/{sample_report["available_examples"]} '
-          f'eligible examples selected ({sample_report["prepared_examples"]} before token filtering); '
+          f'eligible target replies selected ({sample_report["prepared_examples"]} before token filtering); '
           f'{sample_report["patient_groups"]} patient groups.', flush=True)
-    if len(train_examples) < 100 or len(examples) < 20:
+    if config.get('assistant_only_loss', False):
+        print(f'Assistant-only training: {len(train_batches)} conversation chunks; '
+              'patient/system text and unselected clinician turns are masked. '
+              'Validation remains the original per-reply comparison.', flush=True)
+    if sample_report['selected_examples'] < 100 or len(examples) < 20:
         print('Small dataset: treat this as a pipeline experiment, not evidence of generalization.', flush=True)
     model = add_adapter(model, config)
-    trainer = make_trainer(model, tokenizer, config, train_batches, batches, output / 'checkpoints')
+    with Progress('Initializing training backend'):
+        trainer = make_trainer(model, tokenizer, config, train_batches, batches, output / 'checkpoints')
     trainer.train(resume_from_checkpoint=args.resume or None)
     # Trainer restores the validation-loss-selected checkpoint, not the last update.
     model = trainer.model

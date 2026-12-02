@@ -10,11 +10,13 @@ from unittest.mock import patch
                      'Optional ML dependencies are not installed')
 class RuntimeSmokeTests(unittest.TestCase):
     def test_configured_batches_and_checkpoint_schedule(self):
+        # Resolve Transformers' lazy exports before mocking them.
+        from transformers import Trainer, TrainingArguments
         from clinician_training_v2.runtime import make_trainer
         from clinician_training_v2.settings import load_config
         from types import SimpleNamespace
         config = load_config()
-        config.update(train_batch_size=2, eval_batch_size=3, gradient_accumulation_steps=2,
+        config.update(assistant_only_loss=False, train_batch_size=2, eval_batch_size=3, gradient_accumulation_steps=2,
                       epochs=3, validation_checks_per_epoch=2, save_total_limit=3, logging_steps=5)
         with patch('transformers.TrainingArguments') as arguments, patch('transformers.Trainer'):
             make_trainer(object(), SimpleNamespace(pad_token_id=0), config,
@@ -40,7 +42,7 @@ class RuntimeSmokeTests(unittest.TestCase):
 
         torch.set_num_threads(1)
         config = load_config()
-        config.update(epochs=1, gradient_accumulation_steps=2, eval_examples=2)
+        config.update(assistant_only_loss=False, epochs=1, gradient_accumulation_steps=2, eval_examples=2)
         tiny_config = Qwen3Config(vocab_size=16, hidden_size=16, intermediate_size=32,
                                   num_hidden_layers=1, num_attention_heads=2,
                                   num_key_value_heads=1, head_dim=8, max_position_embeddings=64,
